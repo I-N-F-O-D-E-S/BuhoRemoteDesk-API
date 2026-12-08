@@ -19,6 +19,10 @@ API REST en **Python (FastAPI + SQLAlchemy ORM + SQLite)** para el directorio de
 - `GET /api/peers` — Lista todos los equipos registrados
 - `POST /api/telemetry` — Guarda el inventario completo (`PcSystemInfo`) enviado por la app
 - `GET /api/telemetry/{session_id}` — Obtiene la última telemetría registrada de un equipo
+- `POST /api/sessions/events` — Webhook de eventos de conexión/desconexión entre clientes
+- `GET /api/sessions/events/{session_id}` — Historial de eventos de sesión
+- `POST /api/chat` — Persiste mensajes de chat de una sesión
+- `GET /api/chat/{session_id}` — Historial de chat de una sesión
 
 ## Ejecución local
 

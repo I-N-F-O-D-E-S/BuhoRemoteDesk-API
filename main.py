@@ -55,6 +55,32 @@ class TelemetryEntity(Base):
     )
 
 
+class SessionEventEntity(Base):
+    __tablename__ = "session_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(32), index=True)
+    host_display_name: Mapped[str] = mapped_column(String(120), default="")
+    viewer_display_name: Mapped[str] = mapped_column(String(120), default="")
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    remote_endpoint: Mapped[str] = mapped_column(String(120), default="")
+    occurred_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class ChatMessageEntity(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(32), index=True)
+    sender_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    sent_at_utc: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 Base.metadata.create_all(bind=engine)
 
 
@@ -241,3 +267,97 @@ def get_latest_telemetry(session_id: str, db: Session = Depends(get_db)):
         "receivedAtUtc": record.received_at_utc,
         "payload": record.payload_json,
     }
+
+
+class SessionEventRequest(BaseModel):
+    sessionId: str = Field(..., min_length=1, max_length=32)
+    hostDisplayName: str = Field(default="", max_length=120)
+    viewerDisplayName: str = Field(default="", max_length=120)
+    eventType: str = Field(..., min_length=1, max_length=32)
+    remoteEndPoint: str = Field(default="", max_length=120)
+    occurredAtUtc: Optional[datetime] = None
+
+
+@app.post("/api/sessions/events", dependencies=[Depends(verify_api_key)])
+def receive_session_webhook(body: SessionEventRequest, db: Session = Depends(get_db)):
+    sid = normalize_session_id(body.sessionId)
+    ev = SessionEventEntity(
+        session_id=sid,
+        host_display_name=body.hostDisplayName.strip(),
+        viewer_display_name=body.viewerDisplayName.strip(),
+        event_type=body.eventType.strip(),
+        remote_endpoint=body.remoteEndPoint.strip(),
+        occurred_at_utc=body.occurredAtUtc or datetime.now(timezone.utc),
+    )
+    db.add(ev)
+    db.commit()
+    db.refresh(ev)
+    return {"status": "recorded", "id": ev.id, "sessionId": ev.session_id, "eventType": ev.event_type}
+
+
+@app.get("/api/sessions/events/{session_id}", dependencies=[Depends(verify_api_key)])
+def list_session_events(session_id: str, db: Session = Depends(get_db)):
+    sid = normalize_session_id(session_id)
+    events = (
+        db.query(SessionEventEntity)
+        .filter(SessionEventEntity.session_id == sid)
+        .order_by(SessionEventEntity.occurred_at_utc.desc())
+        .limit(100)
+        .all()
+    )
+    return [
+        {
+            "id": e.id,
+            "sessionId": e.session_id,
+            "hostDisplayName": e.host_display_name,
+            "viewerDisplayName": e.viewer_display_name,
+            "eventType": e.event_type,
+            "remoteEndPoint": e.remote_endpoint,
+            "occurredAtUtc": e.occurred_at_utc,
+        }
+        for e in events
+    ]
+
+
+class ChatMessageRequest(BaseModel):
+    sessionId: str = Field(..., min_length=1, max_length=32)
+    senderName: str = Field(..., min_length=1, max_length=120)
+    message: str = Field(..., min_length=1, max_length=4000)
+    sentAtUtc: Optional[datetime] = None
+
+
+@app.post("/api/chat", dependencies=[Depends(verify_api_key)])
+def save_chat_message(body: ChatMessageRequest, db: Session = Depends(get_db)):
+    sid = normalize_session_id(body.sessionId)
+    msg = ChatMessageEntity(
+        session_id=sid,
+        sender_name=body.senderName.strip(),
+        message=body.message.strip(),
+        sent_at_utc=body.sentAtUtc or datetime.now(timezone.utc),
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return {"status": "saved", "id": msg.id, "sessionId": msg.session_id, "sentAtUtc": msg.sent_at_utc}
+
+
+@app.get("/api/chat/{session_id}", dependencies=[Depends(verify_api_key)])
+def get_chat_history(session_id: str, db: Session = Depends(get_db)):
+    sid = normalize_session_id(session_id)
+    rows = (
+        db.query(ChatMessageEntity)
+        .filter(ChatMessageEntity.session_id == sid)
+        .order_by(ChatMessageEntity.sent_at_utc.asc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "sessionId": r.session_id,
+            "senderName": r.sender_name,
+            "message": r.message,
+            "sentAtUtc": r.sent_at_utc,
+        }
+        for r in rows
+    ]
